@@ -88,20 +88,20 @@ df = pd.read_csv(DATA / "apartments.csv")
 # print(prediction[2] - prediction[1])
 
 # 11
-x = df[["area_m2", "distance_center_km"]]
-y = df["price_kr"]
-model = LinearRegression()
-model.fit(x, y)
-new_apartments = pd.DataFrame({
-    "area_m2": [70, 70],
-    "distance_center_km": [1, 8]
-})
-prediction = model.predict(new_apartments)
-print("Prediction", prediction)
+# x = df[["area_m2", "distance_center_km"]]
+# y = df["price_kr"]
+# model = LinearRegression()
+# model.fit(x, y)
+# new_apartments = pd.DataFrame({
+#     "area_m2": [70, 70],
+#     "distance_center_km": [1, 8]
+# })
+# prediction = model.predict(new_apartments)
+# print("Prediction", prediction)
 
 # Calculate the difference
-difference = prediction[0] - prediction[1]
-print("Price difference:", difference, "SEK")
+# difference = prediction[0] - prediction[1]
+# print("Price difference:", difference, "SEK")
 
 
 
