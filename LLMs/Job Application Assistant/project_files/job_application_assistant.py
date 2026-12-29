@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Literal
 from pydantic import BaseModel, ValidationError
 import ollama
+import re
 
 class JobAd(BaseModel):
     title: str
@@ -13,6 +14,23 @@ class JobAd(BaseModel):
     nice_to_have: list[str]
     salary: str | None
     deadline: str | None
+
+class Experience(BaseModel):
+    role: str
+    place: str
+    years: str
+
+
+class Profile(BaseModel):
+    name: str
+    skills: list[str]
+    experience: list[Experience]
+    education: list[str]
+
+class SkillMatch(BaseModel):
+    skill: str
+    met: bool
+    evidence: str
 
 DATA = Path(__file__).parent
 
@@ -92,6 +110,24 @@ def extract_job(text):
     - Do not assume that a job is junior just because it requires 1-3 years of experience.
     - Use "unknown" only when the information is insufficient to determine the level.
     - Separate must-have skills from nice-to-have skills.
+    - Keep alternative skills joined by "or" as a single must-have requirement.
+    For example, "Python or R" must be returned as one item,
+    not as two separate requirements.
+    - When the advertisement uses "A or B" for alternative skills,
+  preserve the complete expression as exactly one item in must_have.
+  - Never split alternative requirements into separate list items.
+  - For example:
+  "Java or Go" must be ["Java or Go"].
+  "Python or R" must be ["Python or R"].
+  - must_have should contain concise skill or qualification names,
+  not full sentences or descriptions.
+  - Do not include years of experience as a must-have skill.
+  - Extract years of experience separately only if the schema has
+  a dedicated field for it.
+  - Preserve alternative skills such as "Java or Go" as one item.
+  - If no nice-to-have skills are stated, return an empty list [].
+  - If salary or deadline is not stated, return JSON null.
+    Never return "no specified", "unknown", or similar text.
 
     Job ad:
     {text}
@@ -128,9 +164,138 @@ def extract_job(text):
             if attempt == 1:
                 print("Extraction failed after two attempts.")
                 return None
+            
 
+def extract_profile(text):
+    prompt = """
+    Extract the candidate's profile from the CV.
 
+    Rules:
+    - Extract only information explicitly stated in the CV.
+    - Do not invent skills, experience, companies or education.
+    - Preserve dates and years exactly as written.
+    - Include all skills listed in the CV.
+    - Return an empty list if no information is available.
+    - Preserve skill descriptions and proficiency levels exactly as stated.
+    - For every education item, include the year and duration if they appear in the CV.
+    - Preserve the complete education entry, including dates and duration.
+    - Do not return only the course or degree name when additional details are available.
+    - Preserve all relevant details instead of simplifying them.
+    - Do not split a skill into separate items if the CV describes it as one skill.
+    """
 
+    response = ollama.chat(
+        model="llama3.2",
+        messages=[
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": text}
+        ],
+        format=Profile.model_json_schema(),
+        options={"temperature": 0}
+    )
+
+    try:
+        profile = Profile.model_validate_json(response.message.content)
+        return profile
+
+    except ValidationError as e:
+        print("Profile validation error:", e)
+        return None
+    
+
+def check_skill(skill, cv_text):
+
+    prompt = """
+    You are evaluating a candidate's CV against one required job skill.
+
+    Rules:
+    - Determine whether the CV explicitly demonstrates the requested skill.
+    - Do not assume a skill based on unrelated experience.
+    - Evidence must be an exact quote copied from the CV.
+    - If there is no clear evidence, return met=false and evidence="".
+    - Never invent evidence.
+    - Check the entire CV, including the Skills section.
+    - If the requested skill appears explicitly in the CV, it must be considered met.
+    - Prefer the shortest exact quote that proves the skill.
+    """
+
+    response = ollama.chat(
+        model="llama3.2",
+        messages=[
+            {"role": "system", "content": prompt},
+            {
+                "role": "user",
+                "content": f"""
+                Required skill: {skill}
+
+                CV:
+                {cv_text}
+                """
+            }
+        ],
+        format=SkillMatch.model_json_schema(),
+        options={"temperature": 0}
+    )
+
+    try:
+        result = SkillMatch.model_validate_json(
+            response.message.content
+        )
+        return result
+
+    except ValidationError as e:
+        print("Skill validation error:", e)
+        return None
+
+def validate_evidence(result, cv_text):
+
+    if result is None:
+        return None
+
+    if result.met:
+
+        evidence_is_valid = result.evidence in cv_text
+
+        skill_pattern = (
+            rf"(?<!\w){re.escape(result.skill)}(?!\w)"
+        )
+
+        skill_is_in_evidence = re.search(
+            skill_pattern,
+            result.evidence,
+            re.IGNORECASE
+        ) is not None
+
+        if not evidence_is_valid or not skill_is_in_evidence:
+            result.met = False
+            result.evidence = ""
+
+    return result
+
+def skill_in_cv_skills_section(skill, cv_text):
+
+    lines = cv_text.splitlines()
+    in_skills_section = False
+
+    for line in lines:
+
+        if line.strip().lower() == "skills":
+            in_skills_section = True
+            continue
+
+        if in_skills_section and line.strip().lower() in {
+            "projects", "experience", "education", "languages"
+        }:
+            break
+
+        if in_skills_section:
+            pattern = rf"(?<!\w){re.escape(skill)}(?!\w)"
+
+            if re.search(pattern, line, re.IGNORECASE):
+                return True
+
+    return False
+    
 def load_job_ads():
     job_ads_path = DATA / "job_ads"
 
@@ -197,6 +362,26 @@ def check_invented_fields(job, ad_text):
 
     return invented_fields
 
+cv_dir = DATA / "cvs"
+
+cv_texts = {
+    path.stem: path.read_text(encoding="utf-8")
+    for path in cv_dir.glob("*.txt")
+}
+
+profiles = {}
+
+for cv_name, cv_text in cv_texts.items():
+    print(f"\nProcessing: {cv_name}")
+
+    profile = extract_profile(cv_text)
+
+    if profile:
+        profiles[cv_name] = profile
+        print(profile)
+
+
+
 
 
 # results = []
@@ -259,19 +444,85 @@ def check_invented_fields(job, ad_text):
 # print("\nTotal invented skills:", total_invented_skills)
 
 
-print("\nINVENTED FIELDS CHECK")
+# print("\nINVENTED FIELDS CHECK")
 
-total_invented_fields = 0
+# total_invented_fields = 0
 
-for filename, job in extracted_jobs.items():
+# for filename, job in extracted_jobs.items():
 
-    ad_text = job_ads[filename]
+#     ad_text = job_ads[filename]
 
-    invented = check_invented_fields(job, ad_text)
+#     invented = check_invented_fields(job, ad_text)
 
-    total_invented_fields += len(invented)
+#     total_invented_fields += len(invented)
 
-    print(f"\n{filename}")
-    print("Invented fields:", invented)
+#     print(f"\n{filename}")
+#     print("Invented fields:", invented)
 
-print("\nTotal invented fields:", total_invented_fields)
+# print("\nTotal invented fields:", total_invented_fields)
+
+
+def match(job, cv_text):
+
+    results = []
+
+    for skill in job.must_have:
+
+        result = check_skill(skill, cv_text)
+
+        if skill_in_cv_skills_section(skill, cv_text):
+            result = SkillMatch(
+                skill=skill,
+                met=True,
+                evidence=skill
+            )
+
+        checked_result = validate_evidence(result, cv_text)
+
+        if checked_result:
+            results.append(checked_result)
+
+    return results
+
+
+# job = extracted_jobs["01_greenleaf_junior_python.txt"]
+# cv_text = cv_texts["sam_rivera"]
+
+# print("\nSKILL MATCH TEST — GREENLEAF + SAM")
+
+# results = match(job, cv_text)
+
+# for result in results:
+#     print(result)
+
+job_name = "03_cobalt_senior_backend.txt"
+
+job = extract_job(job_ads[job_name])
+
+if job:
+    extracted_jobs[job_name] = job
+    print(job.must_have)
+
+# all_matches = {}
+
+# for cv_name, cv_text in cv_texts.items():
+
+#     print(f"\n{'=' * 50}")
+#     print(f"CANDIDATE: {cv_name}")
+#     print(f"{'=' * 50}")
+
+#     for job_name, job in extracted_jobs.items():
+
+#         print(f"\nJob: {job.title}")
+
+#         results = match(job, cv_text)
+
+#         all_matches[(cv_name, job_name)] = results
+
+#         for result in results:
+#             print(
+#                 f"{result.skill}: "
+#                 f"{result.met} | "
+#                 f"Evidence: {result.evidence}"
+#             )
+

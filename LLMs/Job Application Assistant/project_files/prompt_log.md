@@ -89,3 +89,37 @@ Added Python normalization to convert `"null"`, `"unknown"`, `"none"` and empty 
 
 ### Conclusion
 The prompt improvement and Python normalization reduced incorrect missing-field representations. Python validation remains important because the LLM output is not always reliable.
+
+## Step 5 — Turn a CV into a profile
+
+### Initial extraction
+Created the Pydantic models `Experience` and `Profile`, and implemented `extract_profile(text)` using Ollama with structured output.
+
+The first extraction missed some details:
+- Jordan: Excel proficiency, Python proficiency and education dates/duration.
+- Sam: education programme duration.
+
+### Prompt improvements
+Updated the prompt to:
+- Preserve skill descriptions and proficiency levels.
+- Include education dates and course durations.
+- Preserve complete education entries.
+- Avoid simplifying or omitting relevant details.
+
+### Final result
+Successfully extracted both CVs.
+
+**Jordan Lee**
+- Name: correct
+- Skills: correct
+- Experience: correct
+- Education: correct
+
+**Sam Rivera**
+- Name: correct
+- Skills: correct
+- Experience: correct
+- Education: correct
+
+### Conclusion
+The final prompt produced complete profiles matching the information in both CVs, with no identified invented information in the required fields.
