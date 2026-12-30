@@ -256,15 +256,23 @@ def validate_evidence(result, cv_text):
 
         evidence_is_valid = result.evidence in cv_text
 
-        skill_pattern = (
-            rf"(?<!\w){re.escape(result.skill)}(?!\w)"
+        skill_aliases = {
+            "inglés": ["English", "inglés"]
+        }
+
+        terms = skill_aliases.get(
+            result.skill.lower(),
+            [result.skill]
         )
 
-        skill_is_in_evidence = re.search(
-            skill_pattern,
-            result.evidence,
-            re.IGNORECASE
-        ) is not None
+        skill_is_in_evidence = any(
+            re.search(
+                rf"(?<!\w){re.escape(term)}(?!\w)",
+                result.evidence,
+                re.IGNORECASE
+            )
+            for term in terms
+        )
 
         if not evidence_is_valid or not skill_is_in_evidence:
             result.met = False
@@ -468,22 +476,140 @@ def match(job, cv_text):
 
     for skill in job.must_have:
 
-        result = check_skill(skill, cv_text)
+        alternatives = skill.split(" or ")
 
-        if skill_in_cv_skills_section(skill, cv_text):
-            result = SkillMatch(
-                skill=skill,
-                met=True,
-                evidence=skill
+        matched = None
+
+        for alternative in alternatives:
+
+            # Special handling for English / inglés
+            if alternative.lower() == "inglés":
+
+                english_pattern = r"(?<!\w)English(?!\w)"
+
+                english_match = re.search(
+                    english_pattern,
+                    cv_text,
+                    re.IGNORECASE
+                )
+
+                if english_match:
+                    matched = SkillMatch(
+                        skill=alternative,
+                        met=True,
+                        evidence=english_match.group(0)
+                    )
+
+                    break
+
+                continue
+
+            result = check_skill(alternative, cv_text)
+
+            if skill_in_cv_skills_section(alternative, cv_text):
+                result = SkillMatch(
+                    skill=alternative,
+                    met=True,
+                    evidence=alternative
+                )
+
+            checked_result = validate_evidence(result, cv_text)
+
+            if checked_result and checked_result.met:
+                matched = checked_result
+                break
+
+        if matched:
+            results.append(
+                SkillMatch(
+                    skill=skill,
+                    met=True,
+                    evidence=matched.evidence
+                )
             )
 
-        checked_result = validate_evidence(result, cv_text)
-
-        if checked_result:
-            results.append(checked_result)
+        else:
+            results.append(
+                SkillMatch(
+                    skill=skill,
+                    met=False,
+                    evidence=""
+                )
+            )
 
     return results
 
+def calculate_match_score(results):
+
+    total_requirements = len(results)
+
+    if total_requirements == 0:
+        return 0.0
+
+    requirements_met = sum(
+        1 for result in results if result.met
+    )
+
+    score = (requirements_met / total_requirements) * 100
+
+    return round(score, 2)
+
+def rank_jobs(cv_name, all_matches, extracted_jobs, top_n=3):
+
+    ranking = []
+
+    for job_name, job in extracted_jobs.items():
+
+        results = all_matches.get((cv_name, job_name), [])
+
+        score = calculate_match_score(results)
+
+        ranking.append({
+            "job_name": job_name,
+            "title": job.title,
+            "company": job.company,
+            "score": score,
+            "results": results
+        })
+
+    ranking.sort(
+        key=lambda item: item["score"],
+        reverse=True
+    )
+
+    print(f"\n{'=' * 60}")
+    print(f"RANKING: {cv_name}")
+    print(f"{'=' * 60}")
+
+    for position, item in enumerate(ranking, start=1):
+
+        print(
+            f"{position}. {item['title']} "
+            f"at {item['company']} "
+            f"| Score: {item['score']}%"
+        )
+
+    print(f"\n{'=' * 60}")
+    print(f"TOP {top_n}: {cv_name}")
+    print(f"{'=' * 60}")
+
+    for position, item in enumerate(ranking[:top_n], start=1):
+
+        print(
+            f"\n{position}. {item['title']} "
+            f"| Score: {item['score']}%"
+        )
+
+        for result in item["results"]:
+
+            status = "MET" if result.met else "NOT MET"
+
+            print(
+                f"  - {result.skill}: {status}"
+                f" | Evidence: {result.evidence}"
+            )
+
+    return ranking
 
 # job = extracted_jobs["01_greenleaf_junior_python.txt"]
 # cv_text = cv_texts["sam_rivera"]
@@ -495,23 +621,27 @@ def match(job, cv_text):
 # for result in results:
 #     print(result)
 
-job_name = "03_cobalt_senior_backend.txt"
+# job_name = "03_cobalt_senior_backend.txt"
 
-job = extract_job(job_ads[job_name])
+# job = extract_job(job_ads[job_name])
 
-if job:
-    extracted_jobs[job_name] = job
-    print(job.must_have)
+# if job:
+#     extracted_jobs[job_name] = job
+#     print(job.must_have)
 
-# all_matches = {}
+# STEP 6 — Match all jobs against both CVs
+
 
 # for cv_name, cv_text in cv_texts.items():
 
-#     print(f"\n{'=' * 50}")
+#     print(f"\n{'=' * 60}")
 #     print(f"CANDIDATE: {cv_name}")
-#     print(f"{'=' * 50}")
+#     print(f"{'=' * 60}")
 
 #     for job_name, job in extracted_jobs.items():
+
+#         if job is None:
+#             continue
 
 #         print(f"\nJob: {job.title}")
 
@@ -520,9 +650,71 @@ if job:
 #         all_matches[(cv_name, job_name)] = results
 
 #         for result in results:
+
 #             print(
 #                 f"{result.skill}: "
 #                 f"{result.met} | "
 #                 f"Evidence: {result.evidence}"
 #             )
 
+
+
+
+
+# job = extracted_jobs["08_orbit_python_junior_es.txt"]
+
+# for cv_name, cv_text in cv_texts.items():
+
+#     print(f"\nCandidate: {cv_name}")
+
+#     results = match(job, cv_text)
+
+#     for result in results:
+#         print(
+#             f"{result.skill}: "
+#             f"{result.met} | "
+#             f"Evidence: {result.evidence}"
+#         )
+
+# STEP 6 — Match all jobs against both CVs
+
+all_matches = {}
+
+for cv_name, cv_text in cv_texts.items():
+
+    print(f"\n{'=' * 60}")
+    print(f"CANDIDATE: {cv_name}")
+    print(f"{'=' * 60}")
+
+    for job_name, job in extracted_jobs.items():
+
+        if job is None:
+            continue
+
+        print(f"\nJob: {job.title}")
+
+        results = match(job, cv_text)
+
+        all_matches[(cv_name, job_name)] = results
+
+        for result in results:
+            print(
+                f"{result.skill}: "
+                f"{result.met} | "
+                f"Evidence: {result.evidence}"
+            )
+
+
+# STEP 7 — Calculate scores and rank jobs
+
+jordan_ranking = rank_jobs(
+    "jordan_lee",
+    all_matches,
+    extracted_jobs
+)
+
+sam_ranking = rank_jobs(
+    "sam_rivera",
+    all_matches,
+    extracted_jobs
+)

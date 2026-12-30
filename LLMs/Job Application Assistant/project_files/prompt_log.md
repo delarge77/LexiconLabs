@@ -123,3 +123,30 @@ Successfully extracted both CVs.
 
 ### Conclusion
 The final prompt produced complete profiles matching the information in both CVs, with no identified invented information in the required fields.
+
+## Step 7 — Calculate Match Scores and Rank Jobs
+
+### Objective
+Calculate the percentage of must-have requirements met
+for each candidate and rank all 10 job advertisements.
+
+### Method
+The match score is calculated in Python:
+
+Match Score = (Requirements Met / Total Requirements) * 100
+
+The LLM does not calculate or influence the score.
+Only validated matching results are used.
+
+Alternative requirements joined by "or" count as
+one requirement.
+
+### Ranking
+Jobs are sorted by match score in descending order.
+The top three jobs are displayed for each candidate,
+including evidence from the CV.
+
+### Limitation
+The score measures must-have requirement coverage only.
+It does not evaluate overall candidate suitability,
+soft skills or the quality of previous experience.
